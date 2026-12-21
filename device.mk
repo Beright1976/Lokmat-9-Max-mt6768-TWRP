@@ -1,0 +1,10 @@
+PRODUCT_USE_DYNAMIC_PARTITIONS := true
+PRODUCT_BUILD_BOOT_IMAGE := false
+PRODUCT_BUILD_INIT_BOOT_IMAGE := false
+PRODUCT_BUILD_VENDOR_BOOT_IMAGE := true
+PRODUCT_BUILD_SUPER_EMPTY_IMAGE := false
+
+PRODUCT_PACKAGES += recovery
+
+PRODUCT_COPY_FILES += \
+    device/lokmat/YZL_C30_TFT_JL/vendor_ramdisk/first_stage_ramdisk/fstab.mt6768:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/fstab.mt6768

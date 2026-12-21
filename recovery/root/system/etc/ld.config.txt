@@ -1,0 +1,26 @@
+# Bionic selects the first directory that contains the executable.
+dir.crypto = /system/bin/hw/crypto
+dir.recovery = /system/bin
+
+[crypto]
+# The two vendor AIDL services retain their own C++ and Android utility libraries.
+additional.namespaces = system
+namespace.default.isolated = true
+namespace.default.visible = true
+namespace.default.search.paths = /system/${LIB}/mt6768/vendor
+namespace.default.links = system
+namespace.default.link.system.shared_libs = libbinder_ndk.so:libc.so:libdl.so:liblog.so:libm.so:libvndksupport.so
+
+# Slot B system libraries supply Binder's dependencies. Recovery supplies Bionic.
+namespace.system.isolated = false
+namespace.system.search.paths = /system/${LIB}/mt6768/system
+namespace.system.search.paths += /system/${LIB}
+
+# Preserve the TWRP 14.1 recovery defaults for every other /system/bin executable.
+[recovery]
+namespace.default.isolated = false
+namespace.default.search.paths = /system/${LIB}
+namespace.default.asan.search.paths = /data/asan/system/${LIB}
+namespace.default.asan.search.paths += /system/${LIB}
+namespace.default.hwasan.search.paths = /system/${LIB}/hwasan
+namespace.default.hwasan.search.paths += /system/${LIB}

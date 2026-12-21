@@ -1,0 +1,376 @@
+diff --git a/Android.mk b/Android.mk
+index 78b9430..2bc18d2 100755
+--- a/Android.mk
++++ b/Android.mk
+@@ -138,8 +138,8 @@ LOCAL_C_INCLUDES += \
+     $(LOCAL_PATH)/minuitwrp/include \
+     $(LOCAL_PATH)/twinstall/include
+ 
+-LOCAL_STATIC_LIBRARIES += libguitwrp libvold
+-LOCAL_SHARED_LIBRARIES += libz libc libcutils libstdc++ libtar libblkid libminuitwrp libmtdutils libtwadbbu
++LOCAL_STATIC_LIBRARIES += libguitwrp libvold libasync_safe libdm
++LOCAL_SHARED_LIBRARIES += libz libc libcutils libstdc++ libtar libblkid libminuitwrp libmtdutils libtwadbbu libsysutils
+ LOCAL_SHARED_LIBRARIES += libbootloader_message libcrecovery libtwrpdigest libc++ libaosprecovery libcrypto libbase 
+ LOCAL_SHARED_LIBRARIES += libziparchive libselinux libdl_android.bootstrap
+ 
+@@ -328,20 +328,21 @@ ifneq ($(TW_LOAD_VENDOR_MODULES),)
+     endif
+ endif
+ ifeq ($(TW_INCLUDE_CRYPTO), true)
++    LOCAL_SHARED_LIBRARIES += android.hardware.gatekeeper-V1-ndk android.hardware.security.keymint-V3-ndk android.security.apc-ndk
+     LOCAL_CFLAGS += -DTW_INCLUDE_CRYPTO -DUSE_FSCRYPT -Wno-macro-redefined
+     LOCAL_SHARED_LIBRARIES += libgpt_twrp
+     LOCAL_C_INCLUDES += external/boringssl/src/include bootable/recovery/crypto
+     TW_INCLUDE_CRYPTO_FBE := true
+     LOCAL_CFLAGS += -DTW_INCLUDE_FBE
+     LOCAL_SHARED_LIBRARIES += android.frameworks.stats@1.0 android.hardware.authsecret@1.0 \
+-	android.security.authorization-ndk_platform \
++	android.security.authorization-ndk \
+         android.hardware.oemlock@1.0 libf2fs_sparseblock \
+         libandroidicu.recovery \
+         android.hardware.gatekeeper@1.0 \
+         android.hardware.weaver@1.0 \
+         android.frameworks.stats@1.0 \
+-        android.security.maintenance-ndk_platform \
+-        android.system.keystore2-V1-ndk_platform \
++        android.security.maintenance-ndk \
++        android.system.keystore2-V4-ndk \
+         libkeyutils \
+         liblog \
+         libsqlite.recovery \
+diff --git a/libtar/Android.mk b/libtar/Android.mk
+index c3bb691..eda872e 100755
+--- a/libtar/Android.mk
++++ b/libtar/Android.mk
+@@ -14,7 +14,7 @@ LOCAL_C_INCLUDES += external/libselinux/include
+ LOCAL_SHARED_LIBRARIES += libselinux
+ 
+ ifeq ($(TW_INCLUDE_CRYPTO_FBE), true)
+-    LOCAL_STATIC_LIBRARIES += libvold libscrypt_static
++    LOCAL_STATIC_LIBRARIES += libvold libscrypt_static libasync_safe
+     LOCAL_SHARED_LIBRARIES +=  \
+         android.hardware.boot@1.0 \
+         android.hardware.confirmationui@1.0 \
+@@ -23,10 +23,12 @@ ifeq ($(TW_INCLUDE_CRYPTO_FBE), true)
+         android.hardware.keymaster@4.0 \
+         android.hardware.keymaster@4.1 \
+         android.hardware.weaver@1.0 \
+-        android.security.apc-ndk_platform \
+-        android.system.keystore2-V1-ndk_platform \
+-        android.security.authorization-ndk_platform \
+-        android.security.maintenance-ndk_platform \
++        android.hardware.gatekeeper-V1-ndk \
++        android.hardware.security.keymint-V3-ndk \
++        android.security.apc-ndk \
++        android.system.keystore2-V4-ndk \
++        android.security.authorization-ndk \
++        android.security.maintenance-ndk \
+         libselinux \
+         libbinder_ndk \
+         libext4_utils \
+@@ -53,6 +55,8 @@ ifeq ($(TW_INCLUDE_CRYPTO_FBE), true)
+         libhwbinder \
+         libchrome \
+         libbootloader_message \
++        libboot_control_client \
++        libsysutils \
+         libgatekeeper_aidl
+ 
+     LOCAL_CFLAGS += -DUSE_FSCRYPT
+diff --git a/libtar/append.c b/libtar/append.c
+index 225ae1a..9337d98 100755
+--- a/libtar/append.c
++++ b/libtar/append.c
+@@ -143,7 +143,7 @@ tar_append_file(TAR *t, const char *realname, const char *savename)
+ 			free(t->th_buf.fep);
+ 			t->th_buf.fep = NULL;
+ 		}
+-		t->th_buf.fep = (fscrypt_policy *)malloc(sizeof(fscrypt_policy));
++		t->th_buf.fep = (libtar_fscrypt_policy_t *)malloc(sizeof(libtar_fscrypt_policy_t));
+ 		if (!t->th_buf.fep) {
+ 			LOG("malloc fs_encryption_policy\n");
+ 			return -1;
+@@ -151,13 +151,9 @@ tar_append_file(TAR *t, const char *realname, const char *savename)
+ 
+ 		if (fscrypt_policy_get_struct(realname, t->th_buf.fep)) {
+ 			uint8_t size, hex_size, *descriptor;
+-			size = get_policy_size(t->th_buf.fep, false);
+-			hex_size = get_policy_size(t->th_buf.fep, true);
+-			descriptor = get_policy_descriptor(t->th_buf.fep);
+-			char user_ce[4], user_de[4], system_de[4];
+-			sprintf(user_ce,"%u%s", t->th_buf.fep->version, USER_CE_FSCRYPT_POLICY);
+-			sprintf(user_de,"%u%s", t->th_buf.fep->version, USER_DE_FSCRYPT_POLICY);
+-			sprintf(system_de,"%u%s", t->th_buf.fep->version, SYSTEM_DE_FSCRYPT_POLICY);
++			size = libtar_fscrypt_key_size(false);
++			hex_size = libtar_fscrypt_key_size(true);
++			descriptor = libtar_fscrypt_descriptor(t->th_buf.fep);
+ #ifdef DEBUG
+ 			LOG("version: %u\n", t->th_buf.fep->version);
+ #endif
+@@ -166,9 +162,9 @@ tar_append_file(TAR *t, const char *realname, const char *savename)
+ 			memset(tar_policy, 0, sizeof(tar_policy));
+ 			bytes_to_hex(descriptor, size, policy_hex);
+ 			if (lookup_ref_key(t->th_buf.fep,  &tar_policy[0])) {
+-				if (strncmp((char *) tar_policy, user_ce, sizeof(user_ce) - 1) == 0 
+-				|| strncmp((char *) tar_policy, user_de, sizeof(user_de) - 1) == 0 
+-				|| strncmp((char *) tar_policy, system_de, sizeof(system_de)) == 0) {
++				if (strncmp((char *) tar_policy, USER_CE_FSCRYPT_POLICY, sizeof(USER_CE_FSCRYPT_POLICY) - 1) == 0
++				|| strncmp((char *) tar_policy, USER_DE_FSCRYPT_POLICY, sizeof(USER_DE_FSCRYPT_POLICY) - 1) == 0
++				|| strncmp((char *) tar_policy, SYSTEM_DE_FSCRYPT_POLICY, sizeof(SYSTEM_DE_FSCRYPT_POLICY) - 1) == 0) {
+ 					memcpy(descriptor, tar_policy, size);
+ 					LOG("found fscrypt policy '%s' - '%s' - '%s'\n", realname, descriptor, policy_hex);
+ 				} else {
+diff --git a/libtar/block.c b/libtar/block.c
+index aaedc8e..839c2f3 100755
+--- a/libtar/block.c
++++ b/libtar/block.c
+@@ -354,7 +354,7 @@ th_read(TAR *t)
+ #ifdef USE_FSCRYPT
+ 			start = strstr(buf, FSCRYPT_TAG);
+ 			if (start && start+FSCRYPT_TAG_LEN < buf+len) {
+-				t->th_buf.fep = (fscrypt_policy*)malloc(sizeof(fscrypt_policy));
++				t->th_buf.fep = (libtar_fscrypt_policy_t*)malloc(sizeof(libtar_fscrypt_policy_t));
+ 				if (!t->th_buf.fep) {
+ 					LOG("malloc failed for fscrypt policy\n");
+ 					return -1;
+@@ -362,12 +362,12 @@ th_read(TAR *t)
+ 				start += FSCRYPT_TAG_LEN;
+ 				if (*start == '0') {
+ 					start++;
+-					memcpy(get_policy(t->th_buf.fep), start, fscrypt_policy_size(t->th_buf.fep));
++					memcpy(t->th_buf.fep, start, sizeof(libtar_fscrypt_policy_t));
+ #ifdef DEBUG
+ 					uint8_t version;
+ 					char content[50];
+ 					memcpy(&version, start, sizeof(version));
+-					get_policy_content(t->th_buf.fep, content);
++					bytes_to_hex(libtar_fscrypt_descriptor(t->th_buf.fep), libtar_fscrypt_key_size(false), content);
+ 					LOG("version: %u\n", version);
+ 					LOG("    th_read(): FSCrypt policy detected: %s\n", content);
+ #endif
+@@ -581,8 +581,8 @@ th_write(TAR *t)
+ 		/* setup size - EXT header has format "*size of this whole tag as ascii numbers* *space* *version code* *content* *newline* */
+ 		//                                                       size   newline
+ 		uint8_t size, *descriptor;
+-		size = fscrypt_policy_size(t->th_buf.fep);
+-		descriptor = get_policy_descriptor(t->th_buf.fep);
++		size = sizeof(libtar_fscrypt_policy_t);
++		descriptor = libtar_fscrypt_descriptor(t->th_buf.fep);
+ #ifdef DEBUG
+ 		LOG("th_write(): using fscrypt_policy %s\n", descriptor);
+ #endif
+@@ -601,7 +601,7 @@ th_write(TAR *t)
+ 			total_sz += sz;
+ 
+ 		snprintf(ptr, T_BLOCKSIZE, "%d "FSCRYPT_TAG"0", (int)sz);
+-		memcpy(ptr + sz - size - 1, get_policy(t->th_buf.fep), size);
++		memcpy(ptr + sz - size - 1, t->th_buf.fep, size);
+ 		char *nlptr = ptr + sz - 1;
+ 		*nlptr = '\n';
+ 		ptr += sz;
+diff --git a/libtar/extract.c b/libtar/extract.c
+index be989b0..86ff6f6 100755
+--- a/libtar/extract.c
++++ b/libtar/extract.c
+@@ -558,9 +558,9 @@ tar_extract_dir(TAR *t, const char *realname)
+ 	if(t->th_buf.fep != NULL)
+ 	{
+ 		uint8_t hex_size, size, *descriptor;
+-		hex_size = get_policy_size(t->th_buf.fep, true);
+-		size = get_policy_size(t->th_buf.fep, false);
+-		descriptor = get_policy_descriptor(t->th_buf.fep);
++		hex_size = libtar_fscrypt_key_size(true);
++		size = libtar_fscrypt_key_size(false);
++		descriptor = libtar_fscrypt_descriptor(t->th_buf.fep);
+ 		char policy_hex[hex_size];
+ #ifdef DEBUG
+ 		bytes_to_hex(descriptor, size, policy_hex);
+@@ -570,7 +570,7 @@ tar_extract_dir(TAR *t, const char *realname)
+ 		uint8_t binary_policy[size];
+ 		memset(&binary_policy, 0, size);
+ 
+-		if (!lookup_ref_tar(t->th_buf.fep, &binary_policy[0])) {
++		if (!lookup_ref_tar(descriptor, &binary_policy[0])) {
+ 			LOG("error looking up fscrypt policy for '%s' - %s\n", realname, descriptor);
+ 			policy_lookup_error = true;
+ 		}
+diff --git a/libtar/libtar.h b/libtar/libtar.h
+index f42b201..c32e8c9 100755
+--- a/libtar/libtar.h
++++ b/libtar/libtar.h
+@@ -22,6 +22,29 @@
+ 
+ #ifdef USE_FSCRYPT
+ #include "fscrypt_policy.h"
++#ifdef USE_FSCRYPT_POLICY_V1
++typedef struct fscrypt_policy_v1 libtar_fscrypt_policy_t;
++#else
++typedef struct fscrypt_policy_v2 libtar_fscrypt_policy_t;
++#endif
++
++static inline uint8_t libtar_fscrypt_key_size(bool hex)
++{
++#ifdef USE_FSCRYPT_POLICY_V1
++	return hex ? FS_KEY_DESCRIPTOR_SIZE_HEX : FS_KEY_DESCRIPTOR_SIZE;
++#else
++	return hex ? FSCRYPT_KEY_IDENTIFIER_HEX_SIZE : FSCRYPT_KEY_IDENTIFIER_SIZE;
++#endif
++}
++
++static inline uint8_t *libtar_fscrypt_descriptor(libtar_fscrypt_policy_t *fep)
++{
++#ifdef USE_FSCRYPT_POLICY_V1
++	return fep->master_key_descriptor;
++#else
++	return fep->master_key_identifier;
++#endif
++}
+ #endif
+ 
+ #ifdef __cplusplus
+@@ -71,7 +94,7 @@ struct tar_header
+ 	char *gnu_longlink;
+ 	char *selinux_context;
+ #ifdef USE_FSCRYPT
+-	fscrypt_policy  *fep;
++	libtar_fscrypt_policy_t *fep;
+ #endif
+ 	int has_cap_data;
+ 	struct vfs_cap_data cap_data;
+diff --git a/libtar/output.c b/libtar/output.c
+index 3f57c83..b7be05a 100755
+--- a/libtar/output.c
++++ b/libtar/output.c
+@@ -62,7 +62,7 @@ th_print(TAR *t)
+ 	       (t->th_buf.gnu_longlink ? t->th_buf.gnu_longlink : "[NULL]"));
+ #ifdef USE_FSCRYPT
+ 	LOG("  fep = \"%s\"\n",
+-		(t->th_buf.fep ? get_policy_descriptor(t->th_buf.fep) : (uint8_t*) "[NULL]"));
++		(t->th_buf.fep ? libtar_fscrypt_descriptor(t->th_buf.fep) : (uint8_t*) "[NULL]"));
+ #endif
+ }
+ 
+diff --git a/minuitwrp/events.cpp b/minuitwrp/events.cpp
+index e497df6..86d1c1c 100644
+--- a/minuitwrp/events.cpp
++++ b/minuitwrp/events.cpp
+@@ -558,7 +558,8 @@ static int vk_modify(struct ev *e, struct input_event *ev)
+                 // We're in a touch release, although some devices will still send positions as well
+                 e->mt_p.x = 0;
+                 e->mt_p.y = 0;
+-                touchReleaseOnNextSynReport = 1;
++                if (touchReleaseOnNextSynReport != 2)
++                    touchReleaseOnNextSynReport = 1;
+ #endif
+             }
+ #ifdef _EVENT_LOGGING
+@@ -572,7 +573,8 @@ static int vk_modify(struct ev *e, struct input_event *ev)
+                 // We're in a touch release, although some devices will still send positions as well
+                 e->mt_p.x = 0;
+                 e->mt_p.y = 0;
+-                touchReleaseOnNextSynReport = 1;
++                if (touchReleaseOnNextSynReport != 2)
++                    touchReleaseOnNextSynReport = 1;
+             }
+ #ifdef _EVENT_LOGGING
+             printf("EV: %s => EV_ABS  ABS_MT_PRESSURE  %d\n", e->deviceName, ev->value);
+diff --git a/partition.cpp b/partition.cpp
+index 8c53567..82d8b0e 100755
+--- a/partition.cpp
++++ b/partition.cpp
+@@ -53,6 +53,7 @@
+ 	// #include "crypto/fde/cryptfs.h"
+ 	#include "cryptfs.h"
+ 	#include "Decrypt.h"
++	#include <libdm/dm.h>
+ #endif
+ extern "C" {
+ 	#include "mtdutils/mtdutils.h"
+@@ -708,22 +709,7 @@ void TWPartition::Setup_Data_Partition(bool Display_Error) {
+ 	} else if (!Mount(false)) {
+ 		if (Is_Present) {
+ 			if (Key_Directory.empty()) {
+-				set_partition_data(Use_Original_Path ? Original_Path.c_str() : Actual_Block_Device.c_str(), Crypto_Key_Location.c_str());
+-				if (cryptfs_check_footer() == 0) {
+-					Is_Encrypted = true;
+-					Is_Decrypted = false;
+-					Can_Be_Mounted = false;
+-					Current_File_System = "emmc";
+-					Setup_Image();
+-					DataManager::SetValue(TW_CRYPTO_PWTYPE, cryptfs_get_password_type());
+-					DataManager::SetValue("tw_crypto_pwtype_0", cryptfs_get_password_type());
+-					DataManager::SetValue(TW_CRYPTO_PASSWORD, "");
+-					DataManager::SetValue("tw_crypto_display", "");
+-					if (datamedia)
+-						Setup_Data_Media();
+-				} else {
+-					gui_err("mount_data_footer=Could not mount /data and unable to find crypto footer.");
+-				}
++				gui_err("mount_data_footer=Could not mount /data and FDE is not supported on Android 14+.");
+ 			} else {
+ 				Is_Encrypted = true;
+ 				Is_Decrypted = false;
+@@ -2160,7 +2146,7 @@ bool TWPartition::Wipe_Encryption() {
+ 	if (!UnMount(true))
+ 		return false;
+ 	if (Is_Decrypted && !Decrypted_Block_Device.empty()) {
+-		if (delete_crypto_blk_dev((char*)("userdata")) != 0) {
++		if (!android::dm::DeviceMapper::Instance().DeleteDeviceIfExists("userdata")) {
+ 			LOGERR("Error deleting crypto block device, continuing anyway.\n");
+ 		}
+ 	}
+diff --git a/partitionmanager.cpp b/partitionmanager.cpp
+index 171fecc..59a9533 100755
+--- a/partitionmanager.cpp
++++ b/partitionmanager.cpp
+@@ -629,22 +629,7 @@ void TWPartitionManager::Decrypt_Data() {
+ 				}
+ 			}
+ 		} else {
+-			LOGINFO("FBE setup failed. Trying FDE...\n");
+-			Set_Crypto_State();
+-			Set_Crypto_Type("block");
+-			int password_type = cryptfs_get_password_type();
+-			if (password_type == CRYPT_TYPE_DEFAULT) {
+-				LOGINFO("Device is encrypted with the default password, attempting to decrypt.\n");
+-				if (Decrypt_Device("default_password") == 0) {
+-					gui_msg("decrypt_success=Successfully decrypted with default password.");
+-					DataManager::SetValue(TW_IS_ENCRYPTED, 0);
+-				} else {
+-					gui_err("unable_to_decrypt=Unable to decrypt with default password.");
+-				}
+-			} else {
+-				DataManager::SetValue("TW_CRYPTO_TYPE", password_type);
+-				DataManager::SetValue("tw_crypto_pwtype_0", password_type);
+-			}
++			LOGINFO("FBE setup failed. FDE is not supported on Android 14+.\n");
+ 		}
+ 	}
+ 	if (Decrypt_Data && (!Decrypt_Data->Is_Encrypted || Decrypt_Data->Is_Decrypted)) {
+@@ -2175,25 +2160,8 @@ int TWPartitionManager::Decrypt_Device(string Password, int user_id) {
+ 		return 0;
+ 	}
+ 
++	LOGERR("FDE decryption is not supported on Android 14+.\n");
+ 	int pwret = -1;
+-	pid_t pid = fork();
+-	if (pid < 0) {
+-		LOGERR("fork failed\n");
+-		return -1;
+-	} else if (pid == 0) {
+-		// Child process
+-		char cPassword[255];
+-		strcpy(cPassword, Password.c_str());
+-		int ret = cryptfs_check_passwd(cPassword);
+-		exit(ret);
+-	} else {
+-		// Parent
+-		int status;
+-		if (TWFunc::Wait_For_Child_Timeout(pid, &status, "Decrypt", 30))
+-			pwret = -1;
+-		else
+-			pwret = WEXITSTATUS(status) ? -1 : 0;
+-	}
+ 
+ 	// Unmount any partitions that were needed for decrypt
+ 	for (iter = Partitions.begin(); iter != Partitions.end(); iter++) {
