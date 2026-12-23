@@ -65,8 +65,8 @@ keymint.prop                                    # Android 15 / 2026-08-05 versio
 sepolicy/
 └── recovery.te                                 # Recovery-only eng permissive rule (leaves normal Android SELinux untouched)
 patches/
-├── 0001-system-vold-gatekeeper-v1-aidl.patch   # Gatekeeper V1 AIDL client in system/vold (2 files)
-└── 0002-bootable-recovery-twrp14-1-fixes.patch # TWRP 14.1 libtar/FDE/minuitwrp touch-release fixes (10 files)
+├── 0001-system-vold-gatekeeper-v1-aidl.patch   # Gatekeeper V1 AIDL client + FsCrypt.cpp Data-restore fix (3 files)
+└── 0002-bootable-recovery-twrp14-1-fixes.patch # TWRP 14.1 libtar/FDE/minuitwrp touch-release/twrp.cpp logging fixes (11 files)
 dtb/
 └── mt6768.dtb                                  # Byte-exact slot _b MT6768 device tree blob (148,134 B)
 vendor_ramdisk/

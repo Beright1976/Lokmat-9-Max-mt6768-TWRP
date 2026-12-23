@@ -143,3 +143,18 @@ index 0a5afb0..ad9ad28 100755
  			}
  		}
  	}
+diff --git a/FsCrypt.cpp b/FsCrypt.cpp
+index 71bdbe3..f0bce9b 100644
+--- a/FsCrypt.cpp
++++ b/FsCrypt.cpp
+@@ -575,7 +575,9 @@ static bool prepare_special_dirs() {
+         // EnsurePolicy() will have to happen later, in fscrypt_prepare_user_storage().
+     }
+     if (!prepare_dir(data_user_0_dir, 0700, AID_SYSTEM, AID_SYSTEM)) return false;
+-    if (android::vold::BindMount(data_data_dir, data_user_0_dir) != 0) return false;
++    // Skip bind-mounting /data/data onto /data/user/0 in TWRP recovery:
++    // otherwise Data backups archive app data twice and restore fails when wiping /data/data.
++    // Android's own vold recreates the bind mount on normal boot.
+ 
+     // If /data/media/obb doesn't exist, create it and encrypt it with the
+     // device policy.  Normally, device-policy-encrypted directories are created
